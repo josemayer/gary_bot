@@ -114,8 +114,14 @@ class Music(commands.Cog):
     async def resolve_spotify(self, entry):
         """Replace a Spotify queue entry's metadata with the matching YouTube track (in place)."""
         obj = entry['obj']
-        query = f"{obj.title} - " + ", ".join(obj.artists) + " (lyrics)"
-        entry['obj'] = await search_track(query)
+        artists = ", ".join(obj.artists)
+        query = f"{obj.title} - {artists} (lyrics)"
+        track = await search_track(query)
+        # Play YouTube's audio, but keep showing Spotify's metadata in messages/queue.
+        track.title = f"{obj.title} - {artists}" if artists else obj.title
+        track.watch_url = obj.watch_url or track.watch_url
+        track.length = obj.length or track.length
+        entry['obj'] = track
         entry['from'] = 'youtube'
 
     async def _prepare(self, entry):
