@@ -4,6 +4,7 @@ requests
 numpy
 datetime
 yt-dlp[default]
+deno  # JS runtime yt-dlp needs to solve YouTube challenges (node 20 is unsupported)
 python-dotenv
 bs4
 Pillow

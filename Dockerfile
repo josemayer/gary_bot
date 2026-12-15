@@ -1,9 +1,9 @@
 FROM python:3.12-slim-trixie
 ENV PYTHONUNBUFFERED=1
 
-# ffmpeg: audio streaming | nodejs: JS runtime yt-dlp needs to solve YouTube challenges
+# ffmpeg: audio streaming (the deno JS runtime for yt-dlp comes from requirements.txt)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libffi-dev ffmpeg nodejs \
+    && apt-get install -y --no-install-recommends build-essential libffi-dev ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /gary
