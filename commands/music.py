@@ -3,7 +3,7 @@ from discord.ext import commands
 import numpy as np
 from utils.helpers import format_duration, valid_playlist_link
 from utils.embeds import QueueEmbed, PageButtons
-from utils.track import TrackInfo, search_track, fetch_playlist_tracks, get_audio_source
+from utils.track import TrackInfo, search_track, fetch_playlist_tracks, get_audio_source, ensure_stream_url, make_source
 import asyncio
 import modules.spotify as spotify
 
@@ -118,22 +118,38 @@ class Music(commands.Cog):
         entry['obj'] = await search_track(query)
         entry['from'] = 'youtube'
 
+    async def _prepare(self, entry):
+        if entry['from'] == 'spotify':
+            await self.resolve_spotify(entry)
+        await ensure_stream_url(entry['obj'])
+
+    def prepare(self, entry):
+        """Start (once) resolving an entry to a playable stream; returns the task."""
+        task = entry.get('prep')
+        if task is None or (task.done() and not task.cancelled() and task.exception() is None
+                            and not entry['obj'].has_fresh_stream()):
+            task = asyncio.create_task(self._prepare(entry))
+            # Consume the exception if nobody awaits it (e.g. the entry got removed).
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            entry['prep'] = task
+        return task
+
     async def play_queue(self, ctx, vc, curr_q):
         # Only one player loop per voice connection; later calls just enqueue.
         if vc.token in self.active_players:
             return
         self.active_players.add(vc.token)
         try:
-            # Let a non-queue sound (e.g. the >join sound) finish first.
+            if curr_q:
+                self.prepare(curr_q[0])  # resolve while a non-queue sound (>join) finishes
             while vc.is_connected() and (vc.is_playing() or vc.is_paused()):
                 await asyncio.sleep(0.5)
 
             while curr_q and vc.is_connected():
                 entry = curr_q[0]
                 try:
-                    if entry['from'] == 'spotify':
-                        await self.resolve_spotify(entry)
-                    vc.play(await get_audio_source(entry['obj']))
+                    await self.prepare(entry)
+                    vc.play(make_source(entry['obj']))
                 except Exception as e:
                     print(f"[music] falha ao tocar '{entry['obj'].title}': {e}")
                     await ctx.send(f":warning: Não consegui tocar `{entry['obj'].title}`, pulando...")
@@ -141,8 +157,14 @@ class Music(commands.Cog):
                         curr_q.pop(0)
                     continue
 
+                # Prefetch the next track while this one plays.
+                if len(curr_q) > 1:
+                    self.prepare(curr_q[1])
+
                 while vc.is_playing() or vc.is_paused():
-                    await asyncio.sleep(1)
+                    await asyncio.sleep(0.5)
+                    if len(curr_q) > 1 and curr_q[0] is entry:
+                        self.prepare(curr_q[1])  # queue may have changed (>play, >move, >shuffle)
 
                 if curr_q and curr_q[0] is entry:
                     curr_q.pop(0)

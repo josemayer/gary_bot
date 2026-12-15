@@ -2,6 +2,7 @@ import asyncio
 import os
 import shutil
 import tempfile
+import time
 import yt_dlp
 from dataclasses import dataclass
 from discord import FFmpegPCMAudio
@@ -50,28 +51,54 @@ YDL_OPTS_FLAT = {
 _FFMPEG_BEFORE_OPTS = '-nostdin -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5'
 
 
+# Fastest YouTube client that still returns the Opus audio stream; fall back to
+# yt-dlp's defaults if YouTube ever breaks it.
+_YDL_OPTS_FAST = {**YDL_OPTS_INFO, 'extractor_args': {'youtube': {'player_client': ['tv_downgraded']}}}
+
+# googlevideo stream URLs expire after ~6h; refresh well before that.
+_STREAM_URL_TTL = 4 * 3600
+
+
 @dataclass
 class TrackInfo:
     title: str
     watch_url: str
     length: int       # seconds; 0 when unknown
     _yt_query: str    # URL passed to yt-dlp at playback time
+    stream_url: str = ''      # direct audio URL, cached from the last extraction
+    fetched_at: float = 0.0   # time.time() when stream_url was fetched
+
+    def has_fresh_stream(self) -> bool:
+        return bool(self.stream_url) and time.time() - self.fetched_at < _STREAM_URL_TTL
+
+
+def _extract_info(query: str) -> dict:
+    """Full yt-dlp extraction (blocking). Tries the fast client first."""
+    last_exc = None
+    for opts in (_YDL_OPTS_FAST, YDL_OPTS_INFO):
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(query, download=False)
+            if 'entries' in info:
+                info = info['entries'][0]
+            if info.get('url'):
+                return info
+        except Exception as e:
+            last_exc = e
+    raise last_exc or RuntimeError(f'nenhum stream de áudio encontrado para {query}')
 
 
 async def search_track(query: str) -> TrackInfo:
-    def _extract():
-        with yt_dlp.YoutubeDL(YDL_OPTS_INFO) as ydl:
-            info = ydl.extract_info(query, download=False)
-            if 'entries' in info:
-                info = info['entries'][0]
-            return TrackInfo(
-                title=info['title'],
-                watch_url=info['webpage_url'],
-                length=info.get('duration', 0) or 0,
-                _yt_query=info['webpage_url'],
-            )
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, _extract)
+    """Search/resolve a track; the stream URL from this same extraction is kept for playback."""
+    info = await asyncio.to_thread(_extract_info, query)
+    return TrackInfo(
+        title=info['title'],
+        watch_url=info['webpage_url'],
+        length=info.get('duration', 0) or 0,
+        _yt_query=info['webpage_url'],
+        stream_url=info['url'],
+        fetched_at=time.time(),
+    )
 
 
 async def fetch_playlist_tracks(url: str) -> tuple:
@@ -91,18 +118,22 @@ async def fetch_playlist_tracks(url: str) -> tuple:
                 _yt_query=entry_url,
             ))
         return playlist_title, tracks
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, _extract)
+    return await asyncio.to_thread(_extract)
+
+
+async def ensure_stream_url(track: TrackInfo) -> str:
+    """Make sure the track has a usable stream URL (extracting only if needed)."""
+    if not track.has_fresh_stream():
+        info = await asyncio.to_thread(_extract_info, track._yt_query)
+        track.stream_url = info['url']
+        track.fetched_at = time.time()
+    return track.stream_url
+
+
+def make_source(track: TrackInfo) -> FFmpegPCMAudio:
+    return FFmpegPCMAudio(track.stream_url, before_options=_FFMPEG_BEFORE_OPTS, options='-vn')
 
 
 async def get_audio_source(track: TrackInfo) -> FFmpegPCMAudio:
-    def _extract():
-        with yt_dlp.YoutubeDL(YDL_OPTS_INFO) as ydl:
-            info = ydl.extract_info(track._yt_query, download=False)
-            if 'entries' in info:
-                info = info['entries'][0]
-            return info['url']
-
-    loop = asyncio.get_running_loop()
-    url = await loop.run_in_executor(None, _extract)
-    return FFmpegPCMAudio(url, before_options=_FFMPEG_BEFORE_OPTS, options='-vn')
+    await ensure_stream_url(track)
+    return make_source(track)
