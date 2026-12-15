@@ -8,3 +8,4 @@ services:
     image: gary-discord-bot
     volumes:
       - ./:/gary
+      - ./cookies.txt:/cookies/youtube.txt:ro

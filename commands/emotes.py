@@ -1,12 +1,9 @@
 import discord
 from discord.ext import commands
-from pytubefix import YouTube
-from discord import FFmpegPCMAudio
+from utils.track import TrackInfo, get_audio_source
 import json
 import asyncio
 import os
-
-ffmpeg_opts = {'before_options': '-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5', 'options': '-vn'}
 
 class Emotes(commands.Cog):
     def __init__(self, bot):
@@ -36,7 +33,6 @@ class Emotes(commands.Cog):
     async def handle_sound_command(self, message, command):
         for sound in self.sounds_list:
             if command == sound['command']:
-                join_audio = YouTube(sound['link'])
                 author = message.author
                 channel = author.voice.channel
 
@@ -50,8 +46,9 @@ class Emotes(commands.Cog):
                     await message.channel.send(":exclamation: O bot já está reproduzindo no momento!")
                     return
 
-                audio = join_audio.streams.get_audio_only().url
-                vc.play(FFmpegPCMAudio(audio, **ffmpeg_opts))
+                sound_track = TrackInfo(title=sound['command'], watch_url=sound['link'],
+                                        length=int(sound['time']), _yt_query=sound['link'])
+                vc.play(await get_audio_source(sound_track))
 
                 await asyncio.sleep(sound['time'])
 

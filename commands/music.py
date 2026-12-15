@@ -1,15 +1,13 @@
 import discord
 from discord.ext import commands
-from pytubefix import YouTube, Playlist, Search
-from discord import FFmpegPCMAudio
 import numpy as np
 from utils.helpers import format_duration, valid_playlist_link
 from utils.embeds import QueueEmbed, PageButtons
+from utils.track import TrackInfo, search_track, fetch_playlist_tracks, get_audio_source
 import asyncio
-import os
 import modules.spotify as spotify
 
-ffmpeg_opts = {'before_options': '-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5', 'options': '-vn'}
+JOIN_SOUND_URL = "https://www.youtube.com/watch?v=EVVp0J1-aU8"
 
 class Music(commands.Cog):
     def __init__(self, bot):
@@ -26,10 +24,13 @@ class Music(commands.Cog):
             await ctx.send(":exclamation: O bot já está conectado!")
             return
         vc = await channel.connect()
-        join_audio = YouTube("https://www.youtube.com/watch?v=EVVp0J1-aU8")
-        audio = join_audio.streams.get_audio_only().url
         self.music_queue[vc.token] = []
-        vc.play(FFmpegPCMAudio(audio, **ffmpeg_opts))
+        await ctx.send(f"> :musical_note: **Gary na área** :musical_note:\n> no canal `{channel.name}`")
+        join_sound = TrackInfo(title='join', watch_url=JOIN_SOUND_URL, length=0, _yt_query=JOIN_SOUND_URL)
+        try:
+            vc.play(await get_audio_source(join_sound))
+        except Exception as e:
+            print(f"Falha ao tocar o som de entrada: {e}")
         await self.idle_disconnect(vc, ctx.channel)
 
     @commands.command(name='play')
@@ -42,7 +43,7 @@ class Music(commands.Cog):
         if fromSpotify:
             await self.handle_spotify_link(ctx, link, voice, channel)
         else:
-            await self.handle_youtube_link(ctx, link, voice, channel)
+            await self.handle_link(ctx, link, voice, channel)
 
     async def handle_spotify_link(self, ctx, link, voice, channel):
         name_playlist, playlist = spotify.playlist_musics(link)
@@ -69,8 +70,8 @@ class Music(commands.Cog):
 
         await self.play_queue(ctx, vc, curr_q)
 
-    async def handle_youtube_link(self, ctx, link, voice, channel):
-        playlist = valid_playlist_link(link)
+    async def handle_link(self, ctx, link, voice, channel):
+        is_playlist = valid_playlist_link(link)
         if voice is None:
             vc = await channel.connect()
             await ctx.send(f"> :musical_note: **Gary na área** :musical_note:\n> no canal `{channel.name}`")
@@ -79,48 +80,46 @@ class Music(commands.Cog):
             vc = voice
 
         curr_q = self.music_queue[vc.token]
-        if not playlist:
-            join_audio = Search(link).videos[0]
+        if not is_playlist:
+            track = await search_track(link)
         else:
-            playlist_info = Playlist(link)
-            playlist_musics = playlist_info.videos
-            if not playlist_info:
+            playlist_title, playlist_tracks = await fetch_playlist_tracks(link)
+            if not playlist_tracks:
                 await ctx.send(":question: Ocorreu um erro inesperado com a playlist!")
                 return
-            join_audio = playlist_musics[0]
+            track = playlist_tracks[0]
 
         if curr_q:
-            if not playlist:
-                curr_q.append({'from': 'youtube', 'obj': join_audio})
-                await ctx.send(f"> :arrow_double_down: **Adicionado à fila** [{len(curr_q)}] : `{join_audio.title}`")
+            if not is_playlist:
+                curr_q.append({'from': 'sc', 'obj': track})
+                await ctx.send(f"> :arrow_double_down: **Adicionado à fila** [{len(curr_q)}] : `{track.title}`")
             else:
-                for music in playlist_musics:
-                    curr_q.append({'from': 'youtube', 'obj': music})
-                await ctx.send(f"> :arrow_double_down: **Adicionado à fila** : {len(playlist_info)} músicas de `{playlist_info.title}`")
+                for t in playlist_tracks:
+                    curr_q.append({'from': 'sc', 'obj': t})
+                await ctx.send(f"> :arrow_double_down: **Adicionado à fila** : {len(playlist_tracks)} músicas de `{playlist_title}`")
         else:
-            if not playlist:
-                curr_q.append({'from': 'youtube', 'obj': join_audio})
-                await ctx.send(f"> :notes: **Tocando** :notes: : `{join_audio.title}`")
+            if not is_playlist:
+                curr_q.append({'from': 'sc', 'obj': track})
+                await ctx.send(f"> :notes: **Tocando** :notes: : `{track.title}`")
             else:
-                for music in playlist_musics:
-                    curr_q.append({'from': 'youtube', 'obj': music})
-                await ctx.send(f"> :arrow_double_down: **Adicionado à fila** : {len(playlist_info)} músicas de `{playlist_info.title}`")
+                for t in playlist_tracks:
+                    curr_q.append({'from': 'sc', 'obj': t})
+                await ctx.send(f"> :arrow_double_down: **Adicionado à fila** : {len(playlist_tracks)} músicas de `{playlist_title}`")
 
         await self.play_queue(ctx, vc, curr_q)
 
     async def play_first_spotify_song(self, ctx, curr_q):
         formato_spotify = curr_q.pop(0)
         query_first = f"{formato_spotify['obj'].title} - " + ", ".join(formato_spotify['obj'].artists) + " (lyrics)"
-        first_result = Search(query_first).videos[0]
-        curr_q.insert(0, {'from': 'youtube', 'obj': first_result})
+        first_result = await search_track(query_first)
+        curr_q.insert(0, {'from': 'sc', 'obj': first_result})
 
     async def play_queue(self, ctx, vc, curr_q):
         if vc.is_playing() or vc.is_paused():
             return
 
         while curr_q:
-            audio = curr_q[0]['obj'].streams.get_audio_only().url
-            vc.play(FFmpegPCMAudio(audio, **ffmpeg_opts))
+            vc.play(await get_audio_source(curr_q[0]['obj']))
 
             while vc.is_playing() or vc.is_paused():
                 await asyncio.sleep(1)

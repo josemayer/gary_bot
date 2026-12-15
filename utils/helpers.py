@@ -66,7 +66,13 @@ def treat_links(url):
     return f"https://{url[2:]}" if url.startswith("//") else url
 
 def valid_playlist_link(url):
-    return "&list=" in url or "?list=" in url
+    # YouTube playlists
+    if "&list=" in url or "?list=" in url:
+        return True
+    # SoundCloud playlists/sets
+    if 'soundcloud.com' in url and '/sets/' in url:
+        return True
+    return False
 
 def format_duration(duration):
     return strftime("%H:%M:%S", gmtime(duration)) if duration > 3600 else strftime("%M:%S", gmtime(duration))

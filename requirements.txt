@@ -1,12 +1,9 @@
-discord.py==2.3.2
+discord.py[voice]==2.7.1
+davey>=0.1.7,<0.2  # discord.py 2.7.1 is incompatible with davey 0.2 (DAVE keys never activate -> silent audio)
 requests
 numpy
 datetime
-PyNaCl
-pytube
-pytubefix
+yt-dlp[default]
 python-dotenv
 bs4
 Pillow
-google-auth==1.35.0
-google-auth-oauthlib==0.4.6
