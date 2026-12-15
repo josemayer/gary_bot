@@ -51,10 +51,6 @@ YDL_OPTS_FLAT = {
 _FFMPEG_BEFORE_OPTS = '-nostdin -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5'
 
 
-# Fastest YouTube client that still returns the Opus audio stream; fall back to
-# yt-dlp's defaults if YouTube ever breaks it.
-_YDL_OPTS_FAST = {**YDL_OPTS_INFO, 'extractor_args': {'youtube': {'player_client': ['tv_downgraded']}}}
-
 # googlevideo stream URLs expire after ~6h; refresh well before that.
 _STREAM_URL_TTL = 4 * 3600
 
@@ -73,19 +69,18 @@ class TrackInfo:
 
 
 def _extract_info(query: str) -> dict:
-    """Full yt-dlp extraction (blocking). Tries the fast client first."""
-    last_exc = None
-    for opts in (_YDL_OPTS_FAST, YDL_OPTS_INFO):
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(query, download=False)
-            if 'entries' in info:
-                info = info['entries'][0]
-            if info.get('url'):
-                return info
-        except Exception as e:
-            last_exc = e
-    raise last_exc or RuntimeError(f'nenhum stream de áudio encontrado para {query}')
+    """Full yt-dlp extraction (blocking).
+
+    Note: don't force a faster player_client like tv_downgraded; its stream
+    URLs return 403 when ffmpeg opens them.
+    """
+    with yt_dlp.YoutubeDL(YDL_OPTS_INFO) as ydl:
+        info = ydl.extract_info(query, download=False)
+    if 'entries' in info:
+        info = info['entries'][0]
+    if not info.get('url'):
+        raise RuntimeError(f'nenhum stream de áudio encontrado para {query}')
+    return info
 
 
 async def search_track(query: str) -> TrackInfo:
